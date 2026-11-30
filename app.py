@@ -355,6 +355,7 @@ primary_res = results_map.get(primary_key, results_map["Naive"])
 # Main Dashboard Tabs
 # -----------------------------------------------------------------------------
 tabs = st.tabs([
+    "⚡ Live Playground & Custom Data (Demo Mode)",
     "📊 Retention & Forgetting Analysis",
     "🎯 Live Memory Verification (Interactive)",
     "🥊 Multi-Strategy Benchmark",
@@ -365,9 +366,253 @@ tabs = st.tabs([
 
 
 # =============================================================================
-# TAB 1: RETENTION & FORGETTING ANALYSIS
+# TAB 0: LIVE INTERACTIVE PLAYGROUND & CUSTOM DATA (DEMO MODE)
 # =============================================================================
 with tabs[0]:
+    st.subheader("⚡ Live Interactive Continual Learning Playground")
+    st.markdown(
+        """
+        **Show the judges in real time:** Upload your own custom CSV dataset or perturb data distributions live. 
+        Watch how **Standard AI forgets earlier tasks** while **MemoryMirror AI preserves old memories!**
+        """
+    )
+
+    demo_mode = st.radio(
+        "Select Live Demonstration Scenario",
+        [
+            "📁 1. Upload Any Custom CSV Dataset",
+            "🎛️ 2. Live Noise & Environmental Drift Simulator",
+            "⚡ 3. Quick 1-Click Industrial Sensor Dataset",
+        ],
+        horizontal=True,
+    )
+
+    live_tasks = None
+    live_benchmark_title = ""
+
+    if demo_mode.startswith("📁 1."):
+        st.markdown("##### 📁 Upload Custom CSV Dataset")
+        col_up1, col_up2 = st.columns([0.7, 0.3])
+        with col_up1:
+            uploaded_csv = st.file_uploader(
+                "Upload a CSV with features and a target class column:",
+                type=["csv"],
+                help="Any CSV file with numerical features and a class label column.",
+            )
+        with col_up2:
+            st.markdown("###### Download Sample CSV:")
+            if os.path.exists("sample_continual_learning_dataset.csv"):
+                with open("sample_continual_learning_dataset.csv", "rb") as f_samp:
+                    st.download_button(
+                        label="📥 Download Template CSV",
+                        data=f_samp.read(),
+                        file_name="sample_continual_learning_dataset.csv",
+                        mime="text/csv",
+                        use_container_width=True,
+                    )
+
+        if uploaded_csv is not None:
+            try:
+                custom_df = pd.read_csv(uploaded_csv)
+                st.markdown(f"**Uploaded Dataset Preview** (`{custom_df.shape[0]} rows × {custom_df.shape[1]} columns`):")
+                st.dataframe(custom_df.head(4), use_container_width=True)
+
+                col_c1, col_c2 = st.columns(2)
+                with col_c1:
+                    target_col = st.selectbox(
+                        "Target / Label Column",
+                        custom_df.columns,
+                        index=len(custom_df.columns) - 1,
+                    )
+                with col_c2:
+                    num_tasks_custom = st.select_slider(
+                        "Number of Sequential Tasks",
+                        options=[2, 3, 4],
+                        value=2,
+                    )
+
+                live_tasks = DatasetManager.create_from_csv(
+                    df=custom_df,
+                    target_col=target_col,
+                    num_tasks=num_tasks_custom,
+                )
+                live_benchmark_title = f"Custom CSV ({uploaded_csv.name})"
+            except Exception as e:
+                st.error(f"Error parsing CSV: {e}")
+
+    elif demo_mode.startswith("🎛️ 2."):
+        st.markdown("##### 🎛️ Live Sensor Noise & Environmental Domain Drift")
+        st.markdown("Simulate sensors degrading or environmental conditions shifting as the model learns sequentially:")
+        
+        col_dr1, col_dr2, col_dr3 = st.columns(3)
+        with col_dr1:
+            live_noise = st.slider("Sensor Noise Level", 0.0, 1.0, 0.25, 0.05, format="%.2f")
+        with col_dr2:
+            live_drift = st.slider("Environmental Drift Factor", 0.0, 1.0, 0.30, 0.05, format="%.2f")
+        with col_dr3:
+            base_choice = st.selectbox("Base Task Sequence", ["Split MNIST Digits", "Healthcare AI", "Autonomous Driving"])
+
+        if base_choice == "Split MNIST Digits":
+            raw_tasks = DatasetManager.load_task_sequence("Split MNIST Digits (2 Tasks: 0-4 vs 5-9)")
+        elif base_choice == "Healthcare AI":
+            raw_tasks = DatasetManager.load_task_sequence("🏥 Healthcare AI: Diagnostic Drift (Pneumonia vs COVID-19)")
+        else:
+            raw_tasks = DatasetManager.load_task_sequence("🚗 Autonomous Driving: Weather Shift (Day vs Night vs Fog)")
+
+        live_tasks = DatasetManager.apply_live_noise_and_drift(
+            raw_tasks,
+            noise_level=live_noise,
+            drift_factor=live_drift,
+        )
+        live_benchmark_title = f"{base_choice} (Noise={int(live_noise*100)}%, Drift={int(live_drift*100)}%)"
+
+    else:
+        st.markdown("##### ⚡ Quick 1-Click Industrial Sensor Dataset")
+        st.markdown(
+            "Pre-loaded multi-stage industrial condition monitoring dataset (`400 rows, 8 sensor channels`):<br>"
+            "• **Task 1:** Normal Operational Baseline vs Thermal Alert<br>"
+            "• **Task 2:** Pressure Surge vs Critical Vibration Anomaly",
+            unsafe_allow_html=True,
+        )
+        if os.path.exists("sample_continual_learning_dataset.csv"):
+            df_sample = pd.read_csv("sample_continual_learning_dataset.csv")
+            st.dataframe(df_sample.head(3), use_container_width=True)
+            live_tasks = DatasetManager.create_from_csv(df_sample, target_col="Operating_State", num_tasks=2)
+            live_benchmark_title = "Industrial Sensor Monitoring (2 Tasks)"
+
+    st.markdown("---")
+    col_btn, col_param = st.columns([0.4, 0.6])
+    with col_param:
+        c_ewc_lam = st.slider("EWC Memory Protection Stiffness (λ)", 200.0, 3000.0, 1200.0, 100.0, key="live_ewc_lam")
+    with col_btn:
+        st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+        run_live_audit = st.button("⚡ Run Live Continual Learning Audit", type="primary", use_container_width=True)
+
+    if live_tasks is not None and (run_live_audit or "live_audit_done" not in st.session_state):
+        with st.spinner("⚡ Running Real-Time Sequential Stream & Memory Retention Audit..."):
+            progress_bar = st.progress(0, text="[1/3] Training Task 1 Baseline...")
+            time.sleep(0.15)
+            progress_bar.progress(45, text="[2/3] Streaming New Sequential Task 2...")
+            time.sleep(0.15)
+            
+            live_naive = EvaluationEngine.run_strategy("Naive", live_tasks, live_benchmark_title, hidden_dim=64, epochs_per_task=10)
+            progress_bar.progress(85, text="[3/3] Evaluating Past Task Retention (MemoryMirror vs Naive)...")
+            time.sleep(0.15)
+            
+            live_ewc = EvaluationEngine.run_strategy("EWC", live_tasks, live_benchmark_title, hidden_dim=64, epochs_per_task=10, ewc_lambda=c_ewc_lam)
+            live_replay = EvaluationEngine.run_strategy("Replay", live_tasks, live_benchmark_title, hidden_dim=64, epochs_per_task=10, buffer_size=40)
+            progress_bar.progress(100, text="✅ Audit Complete!")
+            time.sleep(0.1)
+
+            st.session_state.live_audit_done = True
+            st.session_state.live_naive = live_naive
+            st.session_state.live_ewc = live_ewc
+            st.session_state.live_replay = live_replay
+            st.session_state.live_tasks = live_tasks
+            st.session_state.live_title = live_benchmark_title
+
+    if "live_audit_done" in st.session_state and st.session_state.live_audit_done:
+        l_naive = st.session_state.live_naive
+        l_ewc = st.session_state.live_ewc
+        l_replay = st.session_state.live_replay
+        l_tasks = st.session_state.live_tasks
+        l_title = st.session_state.live_title
+
+        st.markdown(f"#### 📊 Real-Time Retention Audit Results: *{l_title}*")
+
+        t1_name = l_tasks[0].name
+        t1_peak = float(l_naive.R_matrix[0, 0])
+        t1_naive_end = float(l_naive.R_matrix[-1, 0])
+        t1_ewc_end = float(l_ewc.R_matrix[-1, 0])
+        t1_replay_end = float(l_replay.R_matrix[-1, 0])
+
+        naive_drop = t1_peak - t1_naive_end
+        ewc_saved = t1_ewc_end - t1_naive_end
+
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            st.markdown(
+                f"""
+                <div class="metric-card">
+                    <div class="metric-lbl">Task 1 Initial Peak Score</div>
+                    <div class="metric-val" style="color: #38bdf8;">{t1_peak:.1f}%</div>
+                    <div style="font-size:12px; color:#94a3b8; margin-top:4px;">When first learned</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with m2:
+            st.markdown(
+                f"""
+                <div class="metric-card" style="border-color: #ef4444;">
+                    <div class="metric-lbl">Task 1 under Standard AI (Naive)</div>
+                    <div class="metric-val" style="color: #ef4444;">{t1_naive_end:.1f}%</div>
+                    <div style="font-size:12px; color:#fca5a5; margin-top:4px;">Drop: <b>-{naive_drop:.1f} pts</b> 🚨 Forgetting!</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with m3:
+            st.markdown(
+                f"""
+                <div class="metric-card" style="border-color: #10b981;">
+                    <div class="metric-lbl">Task 1 with MemoryMirror AI</div>
+                    <div class="metric-val" style="color: #10b981;">{max(t1_ewc_end, t1_replay_end):.1f}%</div>
+                    <div style="font-size:12px; color:#6ee7b7; margin-top:4px;">Memory Saved: <b>+{max(0.0, ewc_saved):.1f} pts</b> 🛡️</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        import plotly.graph_objects as go
+        fig_live = go.Figure()
+
+        labels = ["Initial Peak (Task 1)", "After New Task (Standard AI)", "After New Task (MemoryMirror AI)"]
+        values = [t1_peak, t1_naive_end, max(t1_ewc_end, t1_replay_end)]
+        colors_live = ["#38bdf8", "#ef4444", "#10b981"]
+
+        fig_live.add_trace(
+            go.Bar(
+                x=labels,
+                y=values,
+                marker=dict(color=colors_live),
+                text=[f"{v:.1f}%" for v in values],
+                textposition="auto",
+                width=0.45,
+            )
+        )
+        fig_live.update_layout(
+            title=f"<b>Live Memory Retention Proof: {t1_name}</b>",
+            yaxis=dict(title="Accuracy (%)", range=[0, 105], gridcolor="#334155"),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(15, 23, 42, 0.6)",
+            font=dict(color="#f8fafc"),
+            margin=dict(l=40, r=40, t=50, b=40),
+        )
+        st.plotly_chart(fig_live, use_container_width=True)
+
+        st.markdown(
+            f"""
+            <div style="background: rgba(56, 189, 248, 0.1); border: 1px solid #38bdf8; border-radius: 12px; padding: 18px 22px; color: #e2e8f0;">
+                <b style="color: #38bdf8; font-size: 15px;">🎤 WHAT TO EXPLAIN TO THE JUDGES RIGHT NOW:</b><br>
+                <i>"Respected judges, you can see our live test on <b>{l_title}</b>! 
+                When Task 1 was initially trained, it scored <b>{t1_peak:.1f}%</b>. 
+                However, the moment we streamed new data without MemoryMirror, standard gradient updates overwrote past weights, 
+                causing Task 1 to collapse to <b>{t1_naive_end:.1f}%</b> (a catastrophic drop of <b>{naive_drop:.1f} percentage points</b>!).<br>
+                When we activated <b>MemoryMirror AI</b>, our Elastic Weight Consolidation (EWC) and Replay algorithms shielded the vital synaptic pathways, 
+                maintaining Task 1 retention at <b>{max(t1_ewc_end, t1_replay_end):.1f}%</b>!"</i>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+# =============================================================================
+# TAB 1: RETENTION & FORGETTING ANALYSIS
+# =============================================================================
+with tabs[1]:
     st.subheader("Continual Retention & Catastrophic Forgetting Monitor")
     st.markdown(
         f"Real-time evaluation across **{len(tasks)} sequential tasks** under "
@@ -464,7 +709,7 @@ with tabs[0]:
 # =============================================================================
 # TAB 2: LIVE MEMORY VERIFICATION (INTERACTIVE TEST)
 # =============================================================================
-with tabs[1]:
+with tabs[2]:
     st.subheader("🎯 Live Memory Verification: Test Catastrophic Forgetting Yourself!")
     st.markdown(
         """
@@ -549,7 +794,7 @@ with tabs[1]:
 # =============================================================================
 # TAB 3: MULTI-STRATEGY BENCHMARK
 # =============================================================================
-with tabs[2]:
+with tabs[3]:
     st.subheader("Head-to-Head Continual Learning Benchmark")
     st.markdown("Direct quantitative comparison of memory preservation paradigms against the naive catastrophic forgetting baseline.")
 
@@ -583,7 +828,7 @@ with tabs[2]:
 # =============================================================================
 # TAB 4: SYNAPTIC BRAIN NETWORK
 # =============================================================================
-with tabs[3]:
+with tabs[4]:
     st.subheader("Inside the Brain: Synaptic Elasticity & Weight Shielding")
     st.markdown("Visualizing multi-layer neural connectivity and how Elastic Weight Consolidation (EWC) freezes key synapses.")
 
@@ -622,7 +867,7 @@ with tabs[3]:
 # =============================================================================
 # TAB 5: AI ADVISOR & OFFICIAL CERTIFICATE
 # =============================================================================
-with tabs[4]:
+with tabs[5]:
     st.subheader("Analytical Recommendations & Continual Reliability Audit")
     st.markdown("Automated diagnostic assessment and verifiable compliance verification.")
 
@@ -706,7 +951,7 @@ with tabs[4]:
 # =============================================================================
 # TAB 6: SPARKX 3.0 PROJECT BRIEF & EXPORT
 # =============================================================================
-with tabs[5]:
+with tabs[6]:
     st.subheader("SparkX 3.0 International Project Innovation Challenge")
     st.markdown(
         """

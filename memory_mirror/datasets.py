@@ -5,8 +5,9 @@ Includes Split MNIST, 5-Task Incremental Digits, and Industry Scenarios (Healthc
 """
 
 from dataclasses import dataclass
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
 import numpy as np
+import pandas as pd
 from sklearn.datasets import load_digits
 from sklearn.model_selection import train_test_split
 
@@ -49,7 +50,161 @@ class DatasetManager:
         "💳 FinTech AI: Fraud Pattern Drift (Retail vs Crypto)",
         "Continual Sensory Shifts (3 Tasks)",
         "Synthetic Non-Stationary Drift (4 Tasks)",
+        "📁 Custom User Uploaded CSV Dataset",
     ]
+
+    @staticmethod
+    def create_from_csv(
+        df: pd.DataFrame,
+        target_col: Optional[str] = None,
+        num_tasks: int = 2,
+        test_size: float = 0.25,
+        random_state: int = 42,
+    ) -> List[TaskData]:
+        """Dynamically partitions any user-uploaded CSV into sequential continual learning tasks."""
+        if target_col is None or target_col not in df.columns:
+            target_col = df.columns[-1]
+
+        # Separate features & targets
+        feature_cols = [c for c in df.columns if c != target_col]
+        X_df = df[feature_cols].apply(pd.to_numeric, errors='coerce').fillna(0.0)
+        X = X_df.values.astype(np.float32)
+
+        # Normalize features to [0, 1]
+        X_min = X.min(axis=0)
+        X_max = X.max(axis=0)
+        diff = X_max - X_min
+        diff[diff == 0] = 1.0
+        X = (X - X_min) / diff
+
+        # Label encoding
+        y_raw = df[target_col].astype(str).values
+        unique_labels = sorted(list(set(y_raw)))
+        label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
+        y = np.array([label_to_id[val] for val in y_raw], dtype=np.int32)
+        total_classes = len(unique_labels)
+        n_features = X.shape[1]
+
+        tasks = []
+        if total_classes >= num_tasks:
+            cls_per_task = max(1, total_classes // num_tasks)
+            splits = []
+            for t_i in range(num_tasks):
+                start = t_i * cls_per_task
+                end = (t_i + 1) * cls_per_task if t_i < num_tasks - 1 else total_classes
+                splits.append(list(range(start, end)))
+
+            for t_id, cls_list in enumerate(splits):
+                mask = np.isin(y, cls_list)
+                X_t = X[mask]
+                y_t = y[mask]
+
+                if len(X_t) < 4:
+                    continue
+
+                strat = y_t if len(np.unique(y_t)) > 1 else None
+                X_tr, X_te, y_tr, y_te = train_test_split(
+                    X_t, y_t, test_size=test_size, random_state=random_state, stratify=strat
+                )
+
+                sample_imgs = {}
+                dim_sq = int(np.ceil(np.sqrt(n_features)))
+                for c in cls_list:
+                    c_idx = np.where(y_tr == c)[0]
+                    if len(c_idx) > 0:
+                        padded = np.zeros(dim_sq * dim_sq)
+                        padded[:n_features] = X_tr[c_idx[0]]
+                        sample_imgs[c] = padded.reshape((dim_sq, dim_sq))
+
+                orig_names = [unique_labels[c] for c in cls_list]
+                tasks.append(
+                    TaskData(
+                        task_id=t_id,
+                        name=f"Custom Task {t_id + 1} ({', '.join(orig_names[:2])})",
+                        description=f"User Dataset Task {t_id + 1} with classes: {orig_names}",
+                        classes=cls_list,
+                        X_train=X_tr,
+                        y_train=y_tr,
+                        X_test=X_te,
+                        y_test=y_te,
+                        input_dim=n_features,
+                        num_classes=total_classes,
+                        sample_images=sample_imgs,
+                    )
+                )
+        else:
+            rng = np.random.RandomState(random_state)
+            splits = np.array_split(rng.permutation(len(X)), num_tasks)
+            for t_id, idx_part in enumerate(splits):
+                X_t = X[idx_part]
+                y_t = y[idx_part]
+                X_tr, X_te, y_tr, y_te = train_test_split(X_t, y_t, test_size=test_size, random_state=random_state)
+                sample_imgs = {}
+                dim_sq = int(np.ceil(np.sqrt(n_features)))
+                for c in range(total_classes):
+                    c_idx = np.where(y_tr == c)[0]
+                    if len(c_idx) > 0:
+                        padded = np.zeros(dim_sq * dim_sq)
+                        padded[:n_features] = X_tr[c_idx[0]]
+                        sample_imgs[c] = padded.reshape((dim_sq, dim_sq))
+
+                tasks.append(
+                    TaskData(
+                        task_id=t_id,
+                        name=f"Custom Task {t_id + 1} (Partition {t_id + 1})",
+                        description=f"User Dataset stream segment {t_id + 1}",
+                        classes=list(range(total_classes)),
+                        X_train=X_tr,
+                        y_train=y_tr,
+                        X_test=X_te,
+                        y_test=y_te,
+                        input_dim=n_features,
+                        num_classes=total_classes,
+                        sample_images=sample_imgs,
+                    )
+                )
+
+        return tasks
+
+    @staticmethod
+    def apply_live_noise_and_drift(
+        tasks: List[TaskData],
+        noise_level: float = 0.0,
+        drift_factor: float = 0.0,
+        random_state: int = 42,
+    ) -> List[TaskData]:
+        """Applies dynamic real-time noise and domain shift to downstream tasks."""
+        if noise_level <= 0.0 and drift_factor <= 0.0:
+            return tasks
+
+        rng = np.random.RandomState(random_state)
+        new_tasks = []
+        for t_idx, t in enumerate(tasks):
+            if t_idx == 0:
+                new_tasks.append(t)
+            else:
+                noise_tr = rng.normal(0, noise_level * 0.35, t.X_train.shape)
+                noise_te = rng.normal(0, noise_level * 0.35, t.X_test.shape)
+                drift = drift_factor * 0.45
+
+                X_tr_mod = np.clip(t.X_train + noise_tr + drift, 0.0, 1.0)
+                X_te_mod = np.clip(t.X_test + noise_te + drift, 0.0, 1.0)
+
+                new_t = TaskData(
+                    task_id=t.task_id,
+                    name=t.name + (f" (Drift +{int(drift_factor*100)}%)" if drift_factor > 0 else ""),
+                    description=t.description + f" | Perturbation: Noise={noise_level:.2f}, Drift={drift_factor:.2f}",
+                    classes=t.classes,
+                    X_train=X_tr_mod,
+                    y_train=t.y_train,
+                    X_test=X_te_mod,
+                    y_test=t.y_test,
+                    input_dim=t.input_dim,
+                    num_classes=t.num_classes,
+                    sample_images=t.sample_images,
+                )
+                new_tasks.append(new_t)
+        return new_tasks
 
     @staticmethod
     def load_task_sequence(
