@@ -1,0 +1,21 @@
+name: Keep Render Deployment Alive 24/7
+
+on:
+  schedule:
+    # Run every 14 minutes to prevent Render free instance from idling
+    - cron: '*/14 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping MemoryMirror AI Live URL
+        run: |
+          response=$(curl -s -o /dev/null -w "%{http_code}" https://memory-mirror-ai.onrender.com)
+          echo "Render HTTP Status: $response"
+          if [ "$response" -eq 200 ] || [ "$response" -eq 301 ] || [ "$response" -eq 302 ]; then
+            echo "MemoryMirror AI is active and healthy!"
+          else
+            echo "Unexpected status code: $response"
+          fi

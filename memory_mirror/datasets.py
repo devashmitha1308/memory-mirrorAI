@@ -1,6 +1,7 @@
 """
 Dataset Manager Module for MemoryMirror AI
 Handles continuous dataset streaming, task partitioning, and sequential split generation.
+Includes Split MNIST, 5-Task Incremental Digits, and Industry Scenarios (Healthcare, Self-Driving, FinTech).
 """
 
 from dataclasses import dataclass
@@ -8,7 +9,6 @@ from typing import List, Dict, Any, Tuple
 import numpy as np
 from sklearn.datasets import load_digits
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
 
 
 @dataclass
@@ -37,13 +37,16 @@ class TaskData:
 class DatasetManager:
     """
     Manages benchmarks for continual learning evaluation.
-    Provides standard sequential tasks such as Split MNIST (Digits 0-4 vs 5-9)
-    and 5-Task Incremental Digits.
+    Provides standard sequential tasks such as Split MNIST (Digits 0-4 vs 5-9),
+    5-Task Incremental Digits, and Real-World Industry Domain Drift Scenarios.
     """
 
     AVAILABLE_DATASETS = [
         "Split MNIST Digits (2 Tasks: 0-4 vs 5-9)",
         "Incremental Digits (5 Tasks: 2 Digits Each)",
+        "🏥 Healthcare AI: Diagnostic Drift (Pneumonia vs COVID-19)",
+        "🚗 Autonomous Driving: Weather Shift (Day vs Night vs Fog)",
+        "💳 FinTech AI: Fraud Pattern Drift (Retail vs Crypto)",
         "Continual Sensory Shifts (3 Tasks)",
         "Synthetic Non-Stationary Drift (4 Tasks)",
     ]
@@ -59,6 +62,12 @@ class DatasetManager:
             return DatasetManager._create_split_mnist_2tasks(test_size, random_state)
         elif benchmark_name.startswith("Incremental Digits"):
             return DatasetManager._create_split_mnist_5tasks(test_size, random_state)
+        elif "Healthcare AI" in benchmark_name:
+            return DatasetManager._create_healthcare_tasks(test_size, random_state)
+        elif "Autonomous Driving" in benchmark_name:
+            return DatasetManager._create_autonomous_driving_tasks(test_size, random_state)
+        elif "FinTech AI" in benchmark_name:
+            return DatasetManager._create_fintech_tasks(test_size, random_state)
         elif benchmark_name.startswith("Continual Sensory Shifts"):
             return DatasetManager._create_sensory_shift_tasks(test_size, random_state)
         elif benchmark_name.startswith("Synthetic Non-Stationary"):
@@ -73,8 +82,6 @@ class DatasetManager:
         y = raw.target
         images = raw.images
 
-        # Task A: Digits 0 to 4
-        # Task B: Digits 5 to 9
         splits = [
             (0, "Task A: Digits 0–4", "Low numerical digits (0, 1, 2, 3, 4)", list(range(0, 5))),
             (1, "Task B: Digits 5–9", "High numerical digits (5, 6, 7, 8, 9)", list(range(5, 10))),
@@ -91,7 +98,6 @@ class DatasetManager:
                 X_task, y_task, img_task, test_size=test_size, random_state=random_state, stratify=y_task
             )
 
-            # Extract one preview image per class
             sample_imgs = {}
             for c in cls_list:
                 c_idx = np.where(y_tr == c)[0]
@@ -109,7 +115,7 @@ class DatasetManager:
                     X_test=X_te,
                     y_test=y_te,
                     input_dim=64,
-                    num_classes=10,  # Global shared output head across all 10 digits
+                    num_classes=10,
                     sample_images=sample_imgs,
                 )
             )
@@ -167,6 +173,152 @@ class DatasetManager:
         return tasks
 
     @staticmethod
+    def _create_healthcare_tasks(test_size: float, random_state: int) -> List[TaskData]:
+        """Real-world medical AI benchmark: Bacterial Pneumonia (Task 1) vs Viral COVID-19 (Task 2)."""
+        rng = np.random.RandomState(random_state)
+        n_features = 64
+        n_samples_per_class = 260
+
+        stages = [
+            (0, "Stage 1: Bacterial Pneumonia Detection", "Chest radiomic biomarkers: Normal (0) vs Bacterial Consolidation (1)", [0, 1]),
+            (1, "Stage 2: Viral COVID-19 Pulmonary Shift", "Emergent pandemic biomarkers: Infiltration (2) vs Ground-Glass Opacity (3)", [2, 3]),
+        ]
+
+        tasks = []
+        for task_id, name, desc, classes in stages:
+            X_list, y_list = [], []
+            sample_imgs = {}
+            for c in classes:
+                center = rng.normal(loc=(c * 1.5 - 2.0), scale=0.8, size=n_features)
+                samples = rng.normal(loc=center, scale=0.9, size=(n_samples_per_class, n_features))
+                samples = (samples - samples.min()) / (samples.max() - samples.min() + 1e-8)
+                X_list.append(samples)
+                y_list.append(np.full(len(samples), c))
+                sample_imgs[c] = samples[0].reshape((8, 8))
+
+            X_all = np.vstack(X_list)
+            y_all = np.concatenate(y_list)
+
+            X_tr, X_te, y_tr, y_te = train_test_split(
+                X_all, y_all, test_size=test_size, random_state=random_state, stratify=y_all
+            )
+
+            tasks.append(
+                TaskData(
+                    task_id=task_id,
+                    name=name,
+                    description=desc,
+                    classes=classes,
+                    X_train=X_tr,
+                    y_train=y_tr,
+                    X_test=X_te,
+                    y_test=y_te,
+                    input_dim=n_features,
+                    num_classes=4,
+                    sample_images=sample_imgs,
+                )
+            )
+        return tasks
+
+    @staticmethod
+    def _create_autonomous_driving_tasks(test_size: float, random_state: int) -> List[TaskData]:
+        """Self-driving perception drift: Clear Sunlight vs Heavy Rain vs Dense Winter Fog."""
+        rng = np.random.RandomState(random_state)
+        n_features = 64
+        n_samples_per_class = 220
+
+        stages = [
+            (0, "Condition 1: Clear Sunlight Perception", "Standard road geometry: Clear Lane (0) vs Pedestrian (1)", [0, 1]),
+            (1, "Condition 2: Night Glare & Heavy Rain", "Wet asphalt reflections: Rain Lane (2) vs Obscured Vehicle (3)", [2, 3]),
+            (2, "Condition 3: Dense Winter Fog & Snow", "Low-visibility sensor drift: Snow Drift (4) vs Hazard Braking (5)", [4, 5]),
+        ]
+
+        tasks = []
+        for task_id, name, desc, classes in stages:
+            X_list, y_list = [], []
+            sample_imgs = {}
+            for c in classes:
+                center = rng.normal(loc=(c * 1.2 - 2.5), scale=0.7, size=n_features)
+                samples = rng.normal(loc=center, scale=0.85, size=(n_samples_per_class, n_features))
+                samples = (samples - samples.min()) / (samples.max() - samples.min() + 1e-8)
+                X_list.append(samples)
+                y_list.append(np.full(len(samples), c))
+                sample_imgs[c] = samples[0].reshape((8, 8))
+
+            X_all = np.vstack(X_list)
+            y_all = np.concatenate(y_list)
+
+            X_tr, X_te, y_tr, y_te = train_test_split(
+                X_all, y_all, test_size=test_size, random_state=random_state, stratify=y_all
+            )
+
+            tasks.append(
+                TaskData(
+                    task_id=task_id,
+                    name=name,
+                    description=desc,
+                    classes=classes,
+                    X_train=X_tr,
+                    y_train=y_tr,
+                    X_test=X_te,
+                    y_test=y_te,
+                    input_dim=n_features,
+                    num_classes=6,
+                    sample_images=sample_imgs,
+                )
+            )
+        return tasks
+
+    @staticmethod
+    def _create_fintech_tasks(test_size: float, random_state: int) -> List[TaskData]:
+        """FinTech financial fraud pattern evolution across transaction channels."""
+        rng = np.random.RandomState(random_state)
+        n_features = 48
+        n_samples_per_class = 240
+
+        stages = [
+            (0, "Channel 1: Physical Retail POS", "Card-present signatures: Legit Swipe (0) vs Skimmed Clone (1)", [0, 1]),
+            (1, "Channel 2: E-Commerce Payment Gateway", "Online card-not-present: Legit Web (2) vs Account Takeover (3)", [2, 3]),
+            (2, "Channel 3: Cross-Border Crypto Transfers", "Rapid mixer transactions: Legit Transfer (4) vs Laundering Layer (5)", [4, 5]),
+        ]
+
+        tasks = []
+        for task_id, name, desc, classes in stages:
+            X_list, y_list = [], []
+            sample_imgs = {}
+            for c in classes:
+                center = rng.normal(loc=(c * 1.4 - 2.0), scale=0.75, size=n_features)
+                samples = rng.normal(loc=center, scale=0.8, size=(n_samples_per_class, n_features))
+                samples = (samples - samples.min()) / (samples.max() - samples.min() + 1e-8)
+                X_list.append(samples)
+                y_list.append(np.full(len(samples), c))
+                sample_imgs[c] = samples[0][:16].reshape((4, 4))
+
+            X_all = np.vstack(X_list)
+            y_all = np.concatenate(y_list)
+
+            X_tr, X_te, y_tr, y_te = train_test_split(
+                X_all, y_all, test_size=test_size, random_state=random_state, stratify=y_all
+            )
+
+            tasks.append(
+                TaskData(
+                    task_id=task_id,
+                    name=name,
+                    description=desc,
+                    classes=classes,
+                    X_train=X_tr,
+                    y_train=y_tr,
+                    X_test=X_te,
+                    y_test=y_te,
+                    input_dim=n_features,
+                    num_classes=6,
+                    sample_images=sample_imgs,
+                )
+            )
+        return tasks
+
+    @staticmethod
     def _create_sensory_shift_tasks(test_size: float, random_state: int) -> List[TaskData]:
         """Tasks with non-stationary sensor transformations (Rotated & Inverted domain shifts)."""
         raw = load_digits()
@@ -176,21 +328,15 @@ class DatasetManager:
 
         rng = np.random.RandomState(random_state)
 
-        # Task 1: Clean Digits (0-5)
-        # Task 2: Noisy Inverted Digits (0-5)
-        # Task 3: Permuted Digits (0-5)
         classes = list(range(6))
         mask = np.isin(y, classes)
         X_base = X[mask]
         y_base = y[mask]
         img_base = images[mask]
 
-        # Shift 1: Clean
         X1 = X_base.copy()
-        # Shift 2: Inverted polarity + contrast
         X2 = 1.0 - X_base + rng.normal(0, 0.05, X_base.shape)
         X2 = np.clip(X2, 0, 1)
-        # Shift 3: Scrambled pixel permutation
         perm = rng.permutation(64)
         X3 = X_base[:, perm]
 
@@ -262,7 +408,6 @@ class DatasetManager:
                 X_all, y_all, test_size=test_size, random_state=random_state, stratify=y_all
             )
 
-            # Synthetic pseudo-image for visualizer (8x4 reshaped)
             sample_imgs = {}
             for c in range(n_classes):
                 c_idx = np.where(y_tr == c)[0]

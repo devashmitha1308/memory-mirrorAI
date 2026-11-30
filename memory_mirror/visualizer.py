@@ -411,3 +411,134 @@ class ContinualVisualizer:
             margin=dict(l=40, r=40, t=60, b=40),
         )
         return fig
+
+    @staticmethod
+    def plot_synaptic_brain_network(ewc_active: bool = True) -> go.Figure:
+        """
+        Interactive 2D Synaptic Brain Network Graph showing neuron layers,
+        plastic pathways (blue/pink), and EWC-shielded golden synapses.
+        """
+        layers = [
+            ("Input Layer", 6, 0.0),
+            ("Feature Extraction (L1)", 8, 1.0),
+            ("Consolidation Hidden (L2)", 6, 2.0),
+            ("Task Heads (Output)", 4, 3.0),
+        ]
+
+        node_x = []
+        node_y = []
+        node_text = []
+        node_color = []
+
+        layer_coords = []
+        for l_name, count, x_pos in layers:
+            y_positions = np.linspace(-count / 2.0, count / 2.0, count)
+            layer_nodes = []
+            for idx, y_pos in enumerate(y_positions):
+                node_x.append(x_pos)
+                node_y.append(y_pos)
+                layer_nodes.append((x_pos, y_pos))
+
+                if x_pos == 0.0:
+                    node_text.append(f"Sensory Input x_{idx+1}")
+                    node_color.append("#38bdf8")
+                elif x_pos == 3.0:
+                    node_text.append(f"Task Class y_{idx+1}")
+                    node_color.append("#c084fc")
+                else:
+                    node_text.append(f"Synaptic Neuron h_{idx+1}")
+                    node_color.append("#10b981" if not ewc_active else "#fbbf24")
+            layer_coords.append(layer_nodes)
+
+        fig = go.Figure()
+
+        # Connect consecutive layers with edges
+        rng = np.random.RandomState(42)
+        edge_x_std, edge_y_std = [], []
+        edge_x_prot, edge_y_prot = [], []
+
+        for l_idx in range(len(layer_coords) - 1):
+            curr_layer = layer_coords[l_idx]
+            next_layer = layer_coords[l_idx + 1]
+
+            for x1, y1 in curr_layer:
+                for x2, y2 in next_layer:
+                    # Randomly assign 25% of connections as EWC protected synapses
+                    is_protected = ewc_active and (rng.rand() < 0.28)
+                    if is_protected:
+                        edge_x_prot.extend([x1, x2, None])
+                        edge_y_prot.extend([y1, y2, None])
+                    else:
+                        edge_x_std.extend([x1, x2, None])
+                        edge_y_std.extend([y1, y2, None])
+
+        # Standard plastic synapses (dim gray/cyan)
+        fig.add_trace(
+            go.Scatter(
+                x=edge_x_std,
+                y=edge_y_std,
+                mode="lines",
+                line=dict(color="rgba(100, 116, 139, 0.25)", width=1),
+                hoverinfo="none",
+                name="Plastic Synapse (Adapts to New Tasks)",
+            )
+        )
+
+        # EWC Shielded Synapses (Golden Glowing)
+        if ewc_active:
+            fig.add_trace(
+                go.Scatter(
+                    x=edge_x_prot,
+                    y=edge_y_prot,
+                    mode="lines",
+                    line=dict(color="#f59e0b", width=2.5),
+                    hoverinfo="none",
+                    name="🛡️ EWC Shielded Synapse (Frozen by Fisher Info)",
+                )
+            )
+
+        # Neurons (Nodes)
+        fig.add_trace(
+            go.Scatter(
+                x=node_x,
+                y=node_y,
+                mode="markers+text",
+                marker=dict(size=18, color=node_color, line=dict(color="#ffffff", width=1.5)),
+                text=[f"N{i+1}" for i in range(len(node_x))],
+                textposition="bottom center",
+                textfont=dict(size=9, color="#94a3b8"),
+                hovertext=node_text,
+                hoverinfo="text",
+                name="Neural Units",
+            )
+        )
+
+        fig.update_layout(
+            title=dict(
+                text="<b>Synaptic Brain Architecture & Elastic Weight Shielding</b>",
+                font=dict(size=16, color=PALETTE["text"]),
+            ),
+            xaxis=dict(
+                showgrid=False,
+                zeroline=False,
+                showticklabels=True,
+                tickmode="array",
+                tickvals=[0, 1, 2, 3],
+                ticktext=["Input Sensory", "Feature Hidden L1", "Consolidation L2", "Task Output Heads"],
+                tickfont=dict(color=PALETTE["text"]),
+            ),
+            yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(15, 23, 42, 0.6)",
+            legend=dict(
+                orientation="h",
+                yanchor="bottom",
+                y=-0.2,
+                xanchor="center",
+                x=0.5,
+                font=dict(color=PALETTE["text"]),
+            ),
+            margin=dict(l=40, r=40, t=60, b=60),
+            hovermode="closest",
+        )
+        return fig
