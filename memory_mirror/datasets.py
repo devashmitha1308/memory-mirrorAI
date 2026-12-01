@@ -25,6 +25,10 @@ class TaskData:
     input_dim: int
     num_classes: int
     sample_images: Dict[int, np.ndarray]  # One representative image per class for preview
+    feature_names: Optional[List[str]] = None
+    class_names: Optional[Dict[int, str]] = None
+    scaler_min: Optional[np.ndarray] = None
+    scaler_max: Optional[np.ndarray] = None
 
     @property
     def train_size(self) -> int:
@@ -81,9 +85,18 @@ class DatasetManager:
         y_raw = df[target_col].astype(str).values
         unique_labels = sorted(list(set(y_raw)))
         label_to_id = {lbl: i for i, lbl in enumerate(unique_labels)}
+        id_to_label = {i: lbl for i, lbl in enumerate(unique_labels)}
         y = np.array([label_to_id[val] for val in y_raw], dtype=np.int32)
         total_classes = len(unique_labels)
         n_features = X.shape[1]
+
+        def _safe_split(X_arr, y_arr):
+            if len(X_arr) < 4:
+                return X_arr, X_arr, y_arr, y_arr
+            unique_y, counts_y = np.unique(y_arr, return_counts=True)
+            can_stratify = len(unique_y) > 1 and np.all(counts_y >= 2) and int(len(X_arr) * test_size) >= len(unique_y)
+            strat = y_arr if can_stratify else None
+            return train_test_split(X_arr, y_arr, test_size=test_size, random_state=random_state, stratify=strat)
 
         tasks = []
         if total_classes >= num_tasks:
@@ -99,13 +112,10 @@ class DatasetManager:
                 X_t = X[mask]
                 y_t = y[mask]
 
-                if len(X_t) < 4:
+                if len(X_t) < 2:
                     continue
 
-                strat = y_t if len(np.unique(y_t)) > 1 else None
-                X_tr, X_te, y_tr, y_te = train_test_split(
-                    X_t, y_t, test_size=test_size, random_state=random_state, stratify=strat
-                )
+                X_tr, X_te, y_tr, y_te = _safe_split(X_t, y_t)
 
                 sample_imgs = {}
                 dim_sq = int(np.ceil(np.sqrt(n_features)))
@@ -130,15 +140,21 @@ class DatasetManager:
                         input_dim=n_features,
                         num_classes=total_classes,
                         sample_images=sample_imgs,
+                        feature_names=feature_cols,
+                        class_names=id_to_label,
+                        scaler_min=X_min,
+                        scaler_max=X_max,
                     )
                 )
         else:
             rng = np.random.RandomState(random_state)
             splits = np.array_split(rng.permutation(len(X)), num_tasks)
             for t_id, idx_part in enumerate(splits):
+                if len(idx_part) < 2:
+                    continue
                 X_t = X[idx_part]
                 y_t = y[idx_part]
-                X_tr, X_te, y_tr, y_te = train_test_split(X_t, y_t, test_size=test_size, random_state=random_state)
+                X_tr, X_te, y_tr, y_te = _safe_split(X_t, y_t)
                 sample_imgs = {}
                 dim_sq = int(np.ceil(np.sqrt(n_features)))
                 for c in range(total_classes):
@@ -161,6 +177,10 @@ class DatasetManager:
                         input_dim=n_features,
                         num_classes=total_classes,
                         sample_images=sample_imgs,
+                        feature_names=feature_cols,
+                        class_names=id_to_label,
+                        scaler_min=X_min,
+                        scaler_max=X_max,
                     )
                 )
 
@@ -202,6 +222,10 @@ class DatasetManager:
                     input_dim=t.input_dim,
                     num_classes=t.num_classes,
                     sample_images=t.sample_images,
+                    feature_names=t.feature_names,
+                    class_names=t.class_names,
+                    scaler_min=t.scaler_min,
+                    scaler_max=t.scaler_max,
                 )
                 new_tasks.append(new_t)
         return new_tasks

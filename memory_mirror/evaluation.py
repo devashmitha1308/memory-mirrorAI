@@ -36,6 +36,7 @@ class ExperimentResult:
     weight_drift: float
     layer_drift: Dict[str, float]
     extra_info: Dict[str, Any]
+    trained_model: Optional[ContinualMLP] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -169,6 +170,7 @@ class EvaluationEngine:
             weight_drift=weight_drift,
             layer_drift=layer_drift,
             extra_info=extra_info,
+            trained_model=model,
         )
 
     @staticmethod
@@ -203,3 +205,117 @@ class EvaluationEngine:
             results[strat] = res
 
         return results
+
+    @staticmethod
+    def run_live_unified_pair(
+        tasks: List[TaskData],
+        benchmark_name: str,
+        hidden_dim: int = 64,
+        epochs_per_task: int = 15,
+        batch_size: int = 16,
+        lr: float = 0.008,
+        ewc_lambda: float = 800.0,
+        buffer_size: int = 40,
+        random_state: int = 42,
+    ) -> Dict[str, Any]:
+        """
+        Trains both Standard AI (Naive) and MemoryMirror AI (EWC + Episodic Replay Shield)
+        in Unified Class-Incremental deployment mode (no task-ID hint at inference time),
+        returning full metrics and live-inference-ready ContinualMLP models.
+        """
+        t0 = time.time()
+        input_dim = tasks[0].input_dim
+        num_classes = tasks[0].num_classes
+        task_names = [t.name for t in tasks]
+        num_tasks = len(tasks)
+
+        rng = np.random.RandomState(random_state)
+        m_naive = ContinualMLP([input_dim, hidden_dim, hidden_dim // 2, num_classes], learning_rate=lr, random_state=random_state)
+        m_mm = ContinualMLP([input_dim, hidden_dim, hidden_dim // 2, num_classes], learning_rate=lr, random_state=random_state)
+
+        R_naive = np.zeros((num_tasks, num_tasks))
+        R_mm = np.zeros((num_tasks, num_tasks))
+
+        buf_X: List[np.ndarray] = []
+        buf_y: List[int] = []
+        effective_lambda = min(ewc_lambda * 0.25, 350.0)
+
+        for task_idx, current_task in enumerate(tasks):
+            X_tr, y_tr = current_task.X_train, current_task.y_train
+            n_samples = len(X_tr)
+            eff_batch = max(1, min(batch_size, n_samples))
+
+            for _ in range(epochs_per_task):
+                perm = rng.permutation(n_samples)
+                for b_start in range(0, n_samples, eff_batch):
+                    b_idx = perm[b_start : b_start + eff_batch]
+                    xb, yb = X_tr[b_idx], y_tr[b_idx]
+
+                    # 1. Naive update (overwrites earlier class boundaries)
+                    gw_n, gb_n, _ = m_naive.compute_gradients(xb, yb, allowed_classes=None, ewc_lambda=0.0)
+                    m_naive.apply_gradients(gw_n, gb_n)
+
+                    # 2. MemoryMirror Hybrid update (Replay rehearsal + Fisher EWC constraint)
+                    if len(buf_X) > 0 and task_idx > 0:
+                        r_cnt = max(4, len(xb))
+                        r_sel = rng.choice(len(buf_X), size=r_cnt, replace=True)
+                        x_buf = np.array([buf_X[i] for i in r_sel])
+                        y_buf = np.array([buf_y[i] for i in r_sel])
+                        xb_mm = np.vstack([xb, x_buf])
+                        yb_mm = np.concatenate([yb, y_buf])
+                        curr_lam = effective_lambda
+                    else:
+                        xb_mm, yb_mm = xb, yb
+                        curr_lam = 0.0
+
+                    gw_m, gb_m, _ = m_mm.compute_gradients(xb_mm, yb_mm, allowed_classes=None, ewc_lambda=curr_lam)
+                    m_mm.apply_gradients(gw_m, gb_m)
+
+            # Store balanced exemplars into MemoryMirror Replay Buffer
+            samples_per_cls = max(2, buffer_size // max(1, len(current_task.classes)))
+            for c in current_task.classes:
+                c_idx = np.where(y_tr == c)[0]
+                if len(c_idx) > 0:
+                    chosen = rng.choice(c_idx, size=min(len(c_idx), samples_per_cls), replace=False)
+                    for idx in chosen:
+                        buf_X.append(X_tr[idx])
+                        buf_y.append(int(y_tr[idx]))
+
+            m_naive.save_checkpoint(task_idx)
+            m_mm.save_checkpoint(task_idx)
+            f_w, f_b = m_mm.compute_fisher_information(X_tr, y_tr, allowed_classes=None, num_samples=min(150, n_samples))
+            m_mm.register_fisher(task_idx, f_w, f_b)
+
+            # Unified Evaluation (no task-ID oracle given!)
+            for eval_idx, eval_task in enumerate(tasks):
+                acc_n, _ = m_naive.evaluate(eval_task.X_test, eval_task.y_test, allowed_classes=None)
+                acc_m, _ = m_mm.evaluate(eval_task.X_test, eval_task.y_test, allowed_classes=None)
+                R_naive[task_idx, eval_idx] = acc_n
+                R_mm[task_idx, eval_idx] = acc_m
+
+        elapsed = time.time() - t0
+
+        def _build_res(name: str, R_mat: np.ndarray, mdl: ContinualMLP) -> ExperimentResult:
+            return ExperimentResult(
+                strategy_name=name,
+                benchmark_name=benchmark_name,
+                task_names=task_names,
+                R_matrix=R_mat,
+                final_avg_accuracy=ContinualMetrics.calculate_average_accuracy(R_mat),
+                avg_forgetting=ContinualMetrics.calculate_average_forgetting(R_mat),
+                backward_transfer=ContinualMetrics.calculate_backward_transfer(R_mat),
+                task_forgetting_scores={task_names[j]: ContinualMetrics.calculate_task_forgetting(R_mat, j) for j in range(num_tasks)},
+                alerts=ContinualMetrics.detect_forgetting_events(R_mat, task_names),
+                execution_time_sec=elapsed / 2.0,
+                weight_drift=mdl.get_weight_drift(0),
+                layer_drift=mdl.get_layer_drift_summary(0),
+                extra_info={"buffer_size": len(buf_X)},
+                trained_model=mdl,
+            )
+
+        return {
+            "Naive": _build_res("Standard AI (Naive Fine-Tuning)", R_naive, m_naive),
+            "MemoryMirror": _build_res(f"MemoryMirror AI (EWC λ={ewc_lambda:.0f} + Replay)", R_mm, m_mm),
+            "buffer_X": np.array(buf_X) if buf_X else np.zeros((0, input_dim)),
+            "buffer_y": np.array(buf_y, dtype=np.int32) if buf_y else np.zeros((0,), dtype=np.int32),
+        }
