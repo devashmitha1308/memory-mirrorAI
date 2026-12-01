@@ -12,11 +12,12 @@ MemoryMirror AI is an intelligent continual learning and memory retention monito
 
 ---
 
-## 👥 Project Team & Innovation Challenge
+## 👥 Project Team & Contributors
 - **Event:** SPARKX 3.0 International Project Innovation Challenge
 - **Category:** Novel Product-Based Innovation
-- **Team Leader:** Gauri Dwivedi
-- **Team Member:** Nuka Devashmitha Reddy
+- **Team Leader:** [Gauri Dwivedi (@gauri-dwivedi)](https://github.com/gauri-dwivedi)
+- **Team Member & Tech Lead:** [Nuka Devashmitha Reddy (@devashmitha1308)](https://github.com/devashmitha1308)
+- **Live Deployed App:** [https://memory-mirror-ai.onrender.com](https://memory-mirror-ai.onrender.com)
 
 ---
 
@@ -75,8 +76,8 @@ Ensure Python 3.10+ is installed.
 
 ### 2. Clone Repository
 ```bash
-git clone https://github.com/devashmitha/memory-mirror-ai.git
-cd memory-mirror-ai
+git clone https://github.com/devashmitha1308/memory-mirrorAI.git
+cd memory-mirrorAI
 ```
 
 ### 3. Install Dependencies
